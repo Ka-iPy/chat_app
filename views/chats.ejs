@@ -1,0 +1,13 @@
+<%- include("partials/header") %>
+
+<ul class="list-group">
+  <% users.forEach(user => { %>
+    <li class="list-group-item">
+      <a href="/chats/user/<%= user._id %>" class="text-decoration-none">
+        <%= user.userName %>
+      </a>
+    </li>
+  <% }) %>
+</ul>
+
+<%- include("partials/footer") %>

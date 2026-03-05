@@ -1,0 +1,744 @@
+The following is a digest of the repository "chat_app".
+This digest is designed to be easily parsed by Large Language Models.
+
+--- SUMMARY ---
+Repository: chat_app
+Files Analyzed: 21
+Total Text Size: 15.91 KB
+Estimated Tokens (text only): ~4,425
+
+--- DIRECTORY STRUCTURE ---
+chat_app/
+├── config/
+│   └── db.js
+├── controllers/
+│   ├── authCtrl.js
+│   ├── chatCtrl.js
+│   └── mainCtrl.js
+├── middleware/
+│   └── authMiddle.js
+├── models/
+│   ├── Chat.js
+│   ├── Message.js
+│   ├── msgService.js
+│   └── User.js
+├── routes/
+│   ├── chats.js
+│   └── main.js
+├── views/
+│   ├── partials/
+│   │   ├── footer.ejs
+│   │   └── header.ejs
+│   ├── chat.ejs
+│   ├── chats.ejs
+│   ├── index.ejs
+│   ├── login.ejs
+│   ├── profile.ejs
+│   └── signup.ejs
+├── package.json
+└── server.js
+
+
+--- FILE CONTENTS ---
+============================================================
+FILE: config/db.js
+============================================================
+import mongoose from "mongoose";
+
+const connectDB = async () => {
+    try {
+        const conn = await mongoose.connect(process.env.DB_STRING)
+        console.log("Connected to starwars database")
+    } catch (err) {
+        console.error(err)
+        process.exit(1)
+    }
+}
+
+export default connectDB;
+
+
+============================================================
+FILE: controllers/authCtrl.js
+============================================================
+import User from "../models/User.js";
+import bcrypt from "bcrypt";
+
+
+export const signupController = {
+    getSignupPage: (req, res) => {
+      res.render("signup.ejs")
+  },
+    postReqSignup: async (req, res) => {
+    let {username, password} = req.body;
+    let user = await User.findOne({userName: username})
+    if(user){
+      return res.redirect("../signup")
+    }
+    user = new User({
+      userName: username,
+      password
+    })
+    await user.save();
+    req.session.userId = user._id;
+    req.session.isAuth = true;
+    res.redirect("/chats")
+  }
+};
+
+export const loginController = {
+    getLoginPage: (req, res) => {
+      res.render("login")
+  },
+    postReqLogin: async(req, res) => {
+      let {username, password} = req.body;
+      let user = await User.findOne({userName: username});
+      if(!user || !(await bcrypt.compare(password, user.password))){
+        return res.redirect("../login")
+      }
+      req.session.userId = user._id;
+      req.session.isAuth = true;
+      res.redirect("/chats")
+  }
+}
+
+export const postReqLogout = (req, res) => {
+    req.session.destroy((err) => {
+      if(err) throw err;
+      res.redirect("/")
+  });
+    
+}
+
+
+============================================================
+FILE: controllers/chatCtrl.js
+============================================================
+import User from "../models/User.js";
+import Chat from "../models/Chat.js";
+import Message from "../models/Message.js";
+import MessageService from "../models/msgService.js";
+
+
+export const getChatsPage = async (req, res) => {
+    let users = await User.find({
+      userName: {$ne: req.user.userName}
+  }).lean();
+    res.render('chats', {users})
+}
+
+
+export const getOrPostReqChat = async (req, res) => {
+    const ratId = req.params.id;
+    const currentId = req.user._id;
+    let chat = await Chat.findOne({
+    users: {$all: [currentId, ratId]}
+  })
+    if(!chat){
+      chat = await Chat.create({
+        users: [currentId, ratId]
+    })
+  }
+  res.redirect(`/chats/${chat._id}`);
+}
+
+export const getDMessages = async (req, res) => {
+    const chatId = req.params.chatId;
+    let messages = await Message.find({
+      chat: chatId
+  }).populate("user").sort({date: 1})
+    res.render("chat", {messages, chatId,currentUser: req.user})
+}
+
+
+
+export async function handleSendMessage(data) {
+    const message = await MessageService.createMessage(data);
+    io.to(data.chatId).emit("receiveMessage", message);
+}
+
+============================================================
+FILE: controllers/mainCtrl.js
+============================================================
+
+export const getIndex = (req,res) => {
+      res.render("index")
+  }
+
+
+============================================================
+FILE: middleware/authMiddle.js
+============================================================
+export const ensureAuth = (req, res, next) => {
+  if(req.session.isAuth){
+    next()
+  } else {
+    res.redirect("/")
+  }
+}
+
+
+
+============================================================
+FILE: models/Chat.js
+============================================================
+import mongoose from "mongoose";
+
+const ChatSchema = new mongoose.Schema({
+  users: [{
+    type: mongoose.Schema.Types.ObjectId,
+    ref: "User"
+  }]
+});
+
+
+export default mongoose.model("Chat", ChatSchema)
+
+
+============================================================
+FILE: models/Message.js
+============================================================
+import mongoose from "mongoose";
+
+const MessageSchema = new mongoose.Schema({
+    user:{
+        type: mongoose.Schema.Types.ObjectId,
+        ref:"User"
+  },
+    content:String,
+    date: {
+        type: Date,
+        default: Date.now,
+  },
+  chat:{
+      type: mongoose.Schema.Types.ObjectId,
+      ref:"Chat"
+  }
+})
+
+
+export default mongoose.model("Message", MessageSchema)
+
+
+============================================================
+FILE: models/msgService.js
+============================================================
+class MessageService {
+    static async sendMessage(data) {
+
+        if (!data.content) {
+            throw new Error("Message cannot be empty");
+        }
+
+        const message = await Message.create({
+            user: data.userId,
+            content: data.content,
+            chat: data.chatId
+        });
+
+        return message.populate("user");
+    }
+}
+
+export default MessageService;
+
+============================================================
+FILE: models/User.js
+============================================================
+import mongoose from "mongoose";
+import bcrypt from "bcrypt";
+
+
+const UserSchema = new mongoose.Schema({
+  userName: {type: String, unique: true},
+  password: String,
+});
+
+
+UserSchema.pre("save", async function () {
+    if (!this.isModified("password")) return;
+    this.password = await bcrypt.hash(this.password, 12);
+});
+
+
+
+
+export default mongoose.model("User", UserSchema)
+
+
+============================================================
+FILE: routes/chats.js
+============================================================
+import express from "express"
+const router = express.Router();
+import { getChatsPage } from "../controllers/chatCtrl.js";
+import { getOrPostReqChat } from "../controllers/chatCtrl.js";
+import { getDMessages } from "../controllers/chatCtrl.js";
+
+router.get("/", getChatsPage);
+router.get("/user/:id", getOrPostReqChat)
+router.get("/:chatId", getDMessages)
+export default router;
+
+
+============================================================
+FILE: routes/main.js
+============================================================
+import express from "express";
+import { getIndex } from "../controllers/mainCtrl.js";
+import { signupController } from "../controllers/authCtrl.js";
+import {loginController} from "../controllers/authCtrl.js";
+import { postReqLogout  } from "../controllers/authCtrl.js";
+const router = express.Router();
+
+router.get("/", getIndex);
+
+router.get("/signup", signupController.getSignupPage)
+router.post("/signup", signupController.postReqSignup)
+
+router.get("/login", loginController.getLoginPage)
+router.post("/login", loginController.postReqLogin)
+
+router.post("/logout", postReqLogout)
+
+export default router;
+
+
+============================================================
+FILE: views/partials/footer.ejs
+============================================================
+  
+
+  <!-- Bootstrap JS Bundle -->
+  <script
+    src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"
+    crossorigin="anonymous"
+  ></script>
+
+</body>
+</html>
+
+
+============================================================
+FILE: views/partials/header.ejs
+============================================================
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Rats squeel</title>
+
+  <!-- Bootstrap CSS CDN -->
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" 
+    rel="stylesheet" 
+    integrity="sha384-sRIl4kxILFvY47J16cr9ZwB07vP4J8+LH7qKQnuqkuIAvNWLzeN8tE5YBujZqJLB" crossorigin="anonymous">
+  
+</head>
+
+<body class="bg-light">
+
+  <!-- Navbar -->
+  <nav class="navbar navbar-expand-lg navbar-dark bg-dark shadow-sm">
+    <div class="container">
+      <a class="navbar-brand fw-bold" href="/">🐀 Rats squeel</a>
+
+      <button
+        class="navbar-toggler"
+        type="button"
+        data-bs-toggle="collapse"
+        data-bs-target="#navbarNav"
+      >
+        <span class="navbar-toggler-icon"></span>
+      </button>
+
+      <div class="collapse navbar-collapse" id="navbarNav">
+        <ul class="navbar-nav ms-auto">
+          <li class="nav-item">
+            <a class="nav-link" href="/chats">Chat</a>
+          </li>
+
+          <% if (!user) { %>
+  <li class="nav-item">
+    <a class="nav-link" href="/login">Login</a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link" href="/signup">Signup</a>
+  </li>
+<% } else { %>
+  <li class="nav-item">
+    <form action="/logout" method="POST" class="nav-link">
+      <!-- Use hidden input for method override if using method-override -->
+      <input type="hidden" name="_method" value="DELETE">
+      <button type="submit" class="btn btn-link nav-link p-0" style="display: inline;">Logout</button>
+    </form>
+  </li>
+<% } %>        </ul>
+      </div>
+    </div>
+  </nav>
+
+</body>
+</html>
+
+
+============================================================
+FILE: views/chat.ejs
+============================================================
+<%- include("partials/header") %>
+
+<div class="container mt-4">
+    <div class="card shadow-sm">
+        
+        <!-- Chat Body -->
+        <div class="card-body" style="height: 70vh; overflow-y: auto;">
+
+            <% if (messages.length === 0) { %>
+                <p class="text-center text-muted">No messages yet.</p>
+            <% } %>
+
+            <% messages.forEach(message => { 
+                const isCurrentUser = message.user._id.toString() === currentUser._id.toString();
+            %>
+
+                <div class="d-flex mb-3 <%= isCurrentUser ? 'justify-content-end' : 'justify-content-start' %>">
+                    
+                    <div class="p-3 rounded-4 shadow-sm
+                        <%= isCurrentUser 
+                            ? 'bg-primary text-white' 
+                            : 'bg-light text-dark' %>"
+                        style="max-width: 60%;">
+
+                        <% if (!isCurrentUser) { %>
+                            <div class="fw-bold small mb-1">
+                                <%= message.user.userName %>
+                            </div>
+                        <% } %>
+
+                        <div>
+                            <%= message.content %>
+                        </div>
+
+                        <div class="text-end mt-1" style="font-size: 0.75rem; opacity: 0.7;">
+                            <%= new Date(message.date).toLocaleTimeString() %>
+                        </div>
+
+                    </div>
+
+                </div>
+
+            <% }) %>
+
+        </div>
+
+        <!-- Message Form -->
+        <div class="card-footer">
+            <form class="d-flex gap-2">
+                <input 
+                    type="text" 
+                    name="content" 
+                    class="form-control" 
+                    placeholder="Type a message..." 
+                    required
+                >
+                <button class="btn btn-primary">
+                    Send
+                </button>
+            </form>
+        </div>
+
+    </div>
+</div>
+<script src="/socket.io/socket.io.js"></script>
+<script>
+const socket = io();
+
+const chatId = "<%= chatId %>";
+
+socket.emit("joinRoom", chatId);
+
+const form = document.querySelector("form");
+const input = document.querySelector("input[name='content']");
+const messagesContainer = document.querySelector(".card-body");
+
+form.addEventListener("submit", (e) => {
+    e.preventDefault();
+
+    if (!input.value.trim()) return;
+
+    socket.emit("sendMessage", {
+        chatId,
+        content: input.value
+    });
+
+    input.value = "";
+});
+
+socket.on("newMessage", (message) => {
+    const isCurrentUser = message.user._id === "<%= currentUser._id %>";
+
+    const wrapper = document.createElement("div");
+    wrapper.className = `d-flex mb-3 ${isCurrentUser ? "justify-content-end" : "justify-content-start"}`;
+
+    wrapper.innerHTML = `
+        <div class="p-3 rounded-4 shadow-sm ${isCurrentUser ? "bg-primary text-white" : "bg-light text-dark"}" style="max-width: 60%;">
+            ${!isCurrentUser ? `<div class="fw-bold small mb-1">${message.user.userName}</div>` : ""}
+            <div>${message.content}</div>
+            <div class="text-end mt-1" style="font-size: 0.75rem; opacity: 0.7;">
+                ${new Date(message.date).toLocaleTimeString()}
+            </div>
+        </div>
+    `;
+
+    messagesContainer.appendChild(wrapper);
+    messagesContainer.scrollTop = messagesContainer.scrollHeight;
+});
+</script>
+<%- include("partials/footer") %>
+
+
+============================================================
+FILE: views/chats.ejs
+============================================================
+<%- include("partials/header") %>
+
+<ul class="list-group">
+  <% users.forEach(user => { %>
+    <li class="list-group-item">
+      <a href="/chats/user/<%= user._id %>" class="text-decoration-none">
+        <%= user.userName %>
+      </a>
+    </li>
+  <% }) %>
+</ul>
+
+<%- include("partials/footer") %>
+
+
+============================================================
+FILE: views/index.ejs
+============================================================
+<%- include("partials/header") %>
+
+    <main class="container">
+        <div class="row justify-content-around mt-5">
+            <a href="/login" class="col-3 btn btn-primary"> Login</a>
+            <a href="/signup" class="col-3 btn btn-primary"> Signup</a>
+        </div>
+    </main>
+
+<%- include("partials/footer") %>
+
+
+============================================================
+FILE: views/login.ejs
+============================================================
+<%- include("partials/header") %>
+
+<div class="bg-light d-flex justify-content-center align-items-center vh-100">
+
+  <div class="card shadow p-4" style="width: 350px;">
+    <h2 class="text-center mb-4">Login</h2>
+
+    <form action="/login" method="POST">
+      
+      <div class="mb-3">
+        <label for="username" class="form-label">Username</label>
+        <input 
+          type="text" 
+          name="username" 
+          id="username" 
+          class="form-control" 
+          required
+        >
+      </div>
+
+      <div class="mb-3">
+        <label for="password" class="form-label">Password</label>
+        <input 
+          type="password" 
+          name="password" 
+          id="password" 
+          class="form-control" 
+          required
+        >
+      </div>
+
+      <button type="submit" class="btn btn-primary w-100">
+        Login
+      </button>
+
+    </form>
+
+    <p class="text-center mt-3 mb-0">
+      Don't have an account?
+      <a href="/signup">Sign up</a>
+    </p>
+
+  </div>
+  </div>
+
+<%- include("partials/footer") %>
+
+
+============================================================
+FILE: views/profile.ejs
+============================================================
+<%- include("partials/header") %>
+
+<h1>Welcome to Rats squeel</h1>
+
+<%- include("partials/footer") %>
+
+
+============================================================
+FILE: views/signup.ejs
+============================================================
+<%- include("partials/header") %>
+
+<div class="bg-light d-flex justify-content-center align-items-center vh-100">
+
+  <div class="card p-4 shadow" style="width: 350px;">
+    <h2 class="text-center mb-4">Sign Up</h2>
+    <form action="/signup" method="POST">
+      <div class="mb-3">
+        <label for="username" class="form-label">Username</label>
+        <input type="text" name="username" id="username" class="form-control" required>
+      </div>
+
+      <div class="mb-3">
+        <label for="password" class="form-label">Password</label>
+        <input type="password" name="password" id="password" class="form-control" required>
+      </div>
+
+      <button type="submit" class="btn btn-success w-100">Sign Up</button>
+    </form>
+
+    <p class="text-center mt-3">
+      Already have an account? <a href="/login">Login</a>
+    </p>
+  </div>
+  </div>
+
+<%- include("partials/footer") %>
+
+
+============================================================
+FILE: package.json
+============================================================
+{
+  "name": "chat_app",
+  "version": "1.0.0",
+  "description": "My attempt at making a chat app.",
+  "license": "ISC",
+  "author": "Ka-iPy",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "bcrypt": "^6.0.0",
+    "bootstrap": "^5.3.8",
+    "connect-mongo": "^6.0.0",
+    "dotenv": "^17.3.1",
+    "ejs": "^4.0.1",
+    "express": "^5.2.1",
+    "express-session": "^1.19.0",
+    "mongodb": "^7.1.0",
+    "mongoose": "^9.2.3",
+    "socket.io": "^4.8.3",
+    "ws": "^8.19.0"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.14"
+  }
+}
+
+
+============================================================
+FILE: server.js
+============================================================
+import express from "express";
+import session from "express-session";
+import mongoose from "mongoose"
+import dotenv from "dotenv";
+dotenv.config({path:'./config/.env'});
+import connectDB from "./config/db.js";
+import MongoStore from "connect-mongo";
+import mainRoutes from "./routes/main.js";
+import chatRoutes from "./routes/chats.js";
+import { ensureAuth } from "./middleware/authMiddle.js";
+import User from "./models/User.js"
+import { handleSendMessage } from "./controllers/chatCtrl.js"
+// Commit message: Gonna implement real-time message updates instead or reloading the page on every post request
+
+// Importing http and socket because a socket can't attatch to an express application
+import { createServer } from "node:http";
+import { Server } from "socket.io";
+////////////////////////////////////////////////////////////////////////////////////
+
+
+// Definitions:
+let port = process.env.PORT ?? 3333;
+const app = express();
+// Creating an http server from our express app
+const httpServer = createServer(app);
+// Creating new socket server instance from the http server
+const io = new Server(httpServer);
+
+app.set("view engine", "ejs");
+
+connectDB()
+// setup my db -> imported express session for session generation -> setup the session middleware -> stored the session in the db using connect-mongo
+const sessionMiddleware = session({
+  secret: "Key that is a string",
+  resave: false,
+  saveUninitialized: false,
+  store: MongoStore.create({
+    mongoUrl: process.env.DB_STRING,
+    ttl: 14 * 24 * 60 * 60
+  })
+});
+
+app.use(sessionMiddleware)
+
+//Send the user object with every request to render the nav bar buttons accordingly
+app.use((req, res, next) => {
+  res.locals.user = req.user;
+  next();
+});
+
+//Body Parsing
+app.use(express.urlencoded({ extended: true }));
+app.use(express.json());
+// Routing middleware
+app.use(async (req, res, next) => {
+  if (!req.session.userId) return next();
+
+  try {
+    const user = await User.findById(req.session.userId);
+    req.user = user;          // attach to request
+    res.locals.user = user;   // attach to view templates
+  } catch (err) {
+    console.error(err);
+  }
+
+  next();
+});
+app.use("/", mainRoutes);
+app.use("/chats", ensureAuth, chatRoutes)
+// Socket middleware
+io.use((socket, next) => {
+    sessionMiddleware(socket.request, {}, next);
+});
+
+
+io.on("connection", (socket) => {
+    socket.on("sendMessage", handleSendMessage);
+});
+
+httpServer.listen(port, () =>{
+  console.log(`All up and running! Port => ${port}`)
+});
